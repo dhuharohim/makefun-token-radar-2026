@@ -484,6 +484,31 @@ body {
   color: var(--accent);
 }
 
+.sens-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.sens-table th,
+.sens-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid #e6e0d4;
+  text-align: right;
+}
+
+.sens-table th:first-child,
+.sens-table td:first-child { text-align: left; }
+
+.sens-table th {
+  font-size: 9.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.sens-table tr.active-cap { background: #e8f1eb; font-weight: 700; }
+
 .foot {
   display: flex;
   justify-content: space-between;

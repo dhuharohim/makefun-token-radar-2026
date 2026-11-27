@@ -204,6 +204,20 @@
       .map((s, idx) => `<li><span class="step-num">0${idx + 1}</span><span>${s}</span></li>`)
       .join('');
 
+    const sensRows = [1000, 5000, 25000]
+      .map((cap) => {
+        const s = scaleFarmForCapital(row, cap);
+        const cls = cap === state.capital ? 'active-cap' : '';
+        return `<tr class="${cls}">
+          <td>$${cap.toLocaleString('en-US')}</td>
+          <td>${fmtUsd(s.grossEv)}</td>
+          <td>-$${row.farm.gas_cost_usd}</td>
+          <td>${fmtUsd(s.netHr)}/hr</td>
+          <td><span class="verdict-pill v-${s.verdict}">${s.verdict}</span></td>
+        </tr>`;
+      })
+      .join('');
+
     pane.innerHTML = `
       <div class="detail-header">
         <div>
@@ -244,6 +258,14 @@
           <div class="decomp-cell">Ch/7d: ${fmtSigned(row.term_contributions.chains_term + row.term_contributions.c7d_term)}</div>
           <div class="decomp-cell">Sector: ${fmtSigned(row.term_contributions.sector_term)}</div>
         </div>
+      </div>
+
+      <div class="detail-section">
+        <h3>Capital Sensitivity (${row.farm.active_hours}h / 90d on ${row.farm.primary_chain})</h3>
+        <table class="sens-table">
+          <thead><tr><th>Capital</th><th>Gross EV</th><th>Gas</th><th>Net $/hr</th><th>Verdict</th></tr></thead>
+          <tbody>${sensRows}</tbody>
+        </table>
       </div>
 
       <div class="detail-section">
