@@ -74,10 +74,21 @@ export interface BoardRow {
     intercept: number;
     tvl_term: number;
     chains_term: number;
+    c7d_term: number;
   };
   peers: PeerComp[];
   farm: FarmEconomics;
   farm_steps: string[];
+}
+
+export interface ScatterPoint {
+  slug: string;
+  name: string;
+  category: string;
+  tvl_usd: number;
+  mcap_usd: number;
+  chains_count: number;
+  listed_at: string | null;
 }
 
 export interface RadarData {
@@ -104,6 +115,7 @@ export interface RadarData {
     beta_intercept: number;
     beta_log_tvl: number;
     beta_log_chains: number;
+    beta_c7d: number;
     loo_median_mult: number;
     wf_median_mult: number;
     q25_res: number;
@@ -113,6 +125,7 @@ export interface RadarData {
     odds_brier_base: number;
     ablation: AblationRow[];
   };
+  traded_peers: ScatterPoint[];
   rows: BoardRow[];
 }
 
@@ -549,6 +562,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radarData: 
         intercept: Number(c0.toFixed(4)),
         tvl_term: Number(c1.toFixed(4)),
         chains_term: Number(c2.toFixed(4)),
+        c7d_term: Number(c3.toFixed(4)),
       },
       peers,
       farm: {
@@ -597,6 +611,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radarData: 
       beta_intercept: Number(finalBeta[0]!.toFixed(4)),
       beta_log_tvl: Number(finalBeta[1]!.toFixed(4)),
       beta_log_chains: Number(finalBeta[2]!.toFixed(4)),
+      beta_c7d: Number((c7dKept ? (finalBeta[3] ?? 0) : 0).toFixed(4)),
       loo_median_mult: Number(activeEval.looMult.toFixed(2)),
       wf_median_mult: Number(activeEval.wfMult.toFixed(2)),
       q25_res: Number(q25Res.toFixed(4)),
@@ -606,6 +621,15 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radarData: 
       odds_brier_base: Number(brierBase.toFixed(4)),
       ablation,
     },
+    traded_peers: pricedPeers.map((r) => ({
+      slug: r.p.slug,
+      name: r.p.name,
+      category: r.p.category ?? 'Other',
+      tvl_usd: r.p.tvl_usd,
+      mcap_usd: r.p.mcap_usd!,
+      chains_count: r.p.chains.length,
+      listed_at: r.p.listed_at,
+    })),
     rows: rawRows,
   };
 

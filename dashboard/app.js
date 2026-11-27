@@ -92,7 +92,7 @@
     document.getElementById('proofPanel').innerHTML = `
       <div class="proof-head">
         <h2>Two-Test Held-Out Valuation Gate (${m.train_n} Clean Peers)</h2>
-        <div class="proof-formula">log10(Val) = ${m.beta_intercept.toFixed(3)} + ${m.beta_log_tvl.toFixed(3)}·log10(TVL) + ${m.beta_log_chains.toFixed(3)}·log10(Chains)</div>
+        <div class="proof-formula">log10(Val) = ${m.beta_intercept.toFixed(3)} ${m.beta_log_tvl >= 0 ? '+' : ''} ${m.beta_log_tvl.toFixed(3)}·log10(TVL) ${m.beta_log_chains >= 0 ? '+' : '−'} ${Math.abs(m.beta_log_chains).toFixed(3)}·log10(Chains) ${m.beta_c7d >= 0 ? '+' : '−'} ${Math.abs(m.beta_c7d).toFixed(3)}·c7d</div>
         <div class="proof-note">${m.method}. Terms kept only if they improve BOTH Leave-One-Out CV and Walk-Forward (${m.wf_train_n}→${m.wf_test_n}) splits.</div>
       </div>
       <div class="ablation-chips">${chips}</div>
@@ -146,6 +146,46 @@
     return `${v >= 0 ? '+' : ''}${v.toFixed(3)}`;
   }
 
+  function buildScatterSvg(row) {
+    const peers = data.traded_peers || [];
+    const W = 490, H = 96, padL = 36, padR = 12, padT = 10, padB = 18;
+    const minX = 6.5, maxX = 10.0, minY = 5.5, maxY = 9.8;
+    const sx = (v) => padL + ((Math.max(minX, Math.min(maxX, v)) - minX) / (maxX - minX)) * (W - padL - padR);
+    const sy = (v) => padT + (1 - (Math.max(minY, Math.min(maxY, v)) - minY) / (maxY - minY)) * (H - padT - padB);
+    const m = data.model;
+    const rx1 = sx(minX), ry1 = sy(m.beta_intercept + m.beta_log_tvl * minX);
+    const rx2 = sx(maxX), ry2 = sy(m.beta_intercept + m.beta_log_tvl * maxX);
+    const dots = peers
+      .map((p) => `<circle cx="${sx(Math.log10(p.tvl_usd)).toFixed(1)}" cy="${sy(Math.log10(p.mcap_usd)).toFixed(1)}" r="2.2" fill="#8b96a6" opacity="0.55"/>`)
+      .join('');
+    const px = sx(Math.log10(row.tvl_usd));
+    const py = sy(Math.log10(row.implied_value_usd));
+    const pyLo = sy(Math.log10(row.value_low_usd));
+    const pyHi = sy(Math.log10(row.value_high_usd));
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" aria-label="TVL vs Market Cap peer scatter">
+      <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="#c9c2b5" stroke-width="1"/>
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - padB}" stroke="#c9c2b5" stroke-width="1"/>
+      <line x1="${rx1.toFixed(1)}" y1="${ry1.toFixed(1)}" x2="${rx2.toFixed(1)}" y2="${ry2.toFixed(1)}" stroke="#2b4560" stroke-width="1.3" stroke-dasharray="4 3"/>
+      ${dots}
+      <line x1="${px.toFixed(1)}" y1="${pyHi.toFixed(1)}" x2="${px.toFixed(1)}" y2="${pyLo.toFixed(1)}" stroke="#0f5132" stroke-width="2.2"/>
+      <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="4.5" fill="#0f5132" stroke="#fff" stroke-width="1.4"/>
+      <text x="${padL + 3}" y="${padT + 8}" font-size="9" fill="#5a606c" font-family="monospace">Mcap (log10) · 94 traded DeFi peers vs ${row.name} (P25–P75 bar)</text>
+      <text x="${W - padR}" y="${H - 4}" text-anchor="end" font-size="9" fill="#5a606c" font-family="monospace">TVL: $5M → $10B</text>
+    </svg>`;
+  }
+
+  function syncedFarmSteps(row, sc, capUsd) {
+    const tvlM = (row.tvl_usd / 1e6).toFixed(1);
+    const impM = (row.implied_value_usd / 1e6).toFixed(1);
+    const step1 = row.farm_steps[0].replace(/\$[0-9,]+/, `$${capUsd.toLocaleString('en-US')}`);
+    const step2 = row.farm_steps[1];
+    const netStr = sc.netEv >= 0 ? `$${sc.netEv.toFixed(1)}` : `-$${Math.abs(sc.netEv).toFixed(1)}`;
+    const hrStr = sc.netHr >= 0 ? `$${sc.netHr.toFixed(2)}/hr` : `-$${Math.abs(sc.netHr).toFixed(2)}/hr`;
+    const step3 = `Dilution & EV check ($${capUsd.toLocaleString('en-US')} capital): at $${tvlM}M TVL and $${impM}M implied value (${Math.round(row.token_odds * 100)}% peer odds, ${(row.farm.airdrop_pool_pct * 100).toFixed(1)}% pool), net return is ${netStr} (${hrStr}) → ${sc.verdict}.`;
+    const step4 = row.farm_steps[3];
+    return [step1, step2, step3, step4];
+  }
+
   function renderDetail(row) {
     const pane = document.getElementById('detailPane');
     if (!row) {
@@ -154,13 +194,14 @@
     }
     const sc = scaleFarmForCapital(row, state.capital);
     const tierCls = row.tier === 'Watchlist' ? 'tier-wl' : row.tier === 'Early ($5M-$50M)' ? 'tier-early' : 'tier-sub';
+    const ageLabel = row.age_days ? `${Math.round(row.age_days / 30)}mo pre-token` : 'age n/a';
     const peersHtml = row.peers
       .map(
         (p) =>
           `<div class="peer-row"><span>${p.name} (${p.category})</span><span>TVL ${fmtUsd(p.tvl_usd)} → Mcap ${fmtUsd(p.mcap_usd)} (${p.mcap_tvl_ratio}×)</span></div>`,
       )
       .join('');
-    const stepsHtml = row.farm_steps
+    const stepsHtml = syncedFarmSteps(row, sc, state.capital)
       .map((s, idx) => `<li><span class="step-num">0${idx + 1}</span><span>${s}</span></li>`)
       .join('');
 
@@ -168,7 +209,7 @@
       <div class="detail-header">
         <div>
           <h2>#${row.rank} ${row.name}</h2>
-          <div class="subline">${row.category} · ${row.chains.slice(0, 4).join(', ')}${row.chains.length > 4 ? ` +${row.chains.length - 4}` : ''} · Listed ${row.listed_at ?? 'n/a'}</div>
+          <div class="subline">${row.category} · ${row.chains.slice(0, 4).join(', ')}${row.chains.length > 4 ? ` +${row.chains.length - 4}` : ''} · ${ageLabel} (${row.listed_at ?? 'n/a'})</div>
         </div>
         <span class="tier-tag ${tierCls}">${row.tier}</span>
       </div>
@@ -192,11 +233,17 @@
       </div>
 
       <div class="detail-section">
+        <h3>Peer Regression &amp; Empirical P25–P75 Position</h3>
+        <div class="scatter-box">${buildScatterSvg(row)}</div>
+      </div>
+
+      <div class="detail-section">
         <h3>Fitted Model Decomposition (log10 USD)</h3>
         <div class="decomp-grid">
-          <div class="decomp-cell">Base β0: ${row.term_contributions.intercept.toFixed(3)}</div>
-          <div class="decomp-cell">TVL term: ${fmtSigned(row.term_contributions.tvl_term)}</div>
+          <div class="decomp-cell">β0: ${row.term_contributions.intercept.toFixed(3)}</div>
+          <div class="decomp-cell">TVL: ${fmtSigned(row.term_contributions.tvl_term)}</div>
           <div class="decomp-cell">Chains: ${fmtSigned(row.term_contributions.chains_term)}</div>
+          <div class="decomp-cell">7d: ${fmtSigned(row.term_contributions.c7d_term)}</div>
         </div>
       </div>
 
@@ -206,13 +253,37 @@
       </div>
 
       <div class="detail-section">
-        <h3>Costed 90-Day Farm Plan (Ref $${row.farm.ref_capital_usd.toLocaleString('en-US')}, ${row.farm.primary_chain})</h3>
+        <h3>Costed 90-Day Farm Plan (${fmtUsd(state.capital)} on ${row.farm.primary_chain})</h3>
         <ul class="steps-list">${stepsHtml}</ul>
       </div>
     `;
   }
 
   function renderBoard() {
+    const tbody = document.getElementById('boardBody');
+    if (state.tier === 'traded') {
+      const q = state.search.trim().toLowerCase();
+      const peers = (data.traded_peers || [])
+        .filter((p) => (state.category === 'all' || p.category === state.category) && (!q || `${p.name} ${p.slug} ${p.category}`.toLowerCase().includes(q)))
+        .sort((a, b) => b.mcap_usd - a.mcap_usd);
+      document.getElementById('resultsBadge').textContent = `${peers.length} traded peers (training set)`;
+      tbody.innerHTML = peers
+        .slice(0, 14)
+        .map(
+          (p, idx) => `<tr>
+            <td class="num">${idx + 1}</td>
+            <td><div class="proto-name">${p.name}<span class="tier-tag tier-sub">TRADED</span></div><div class="subline">${p.slug}</div></td>
+            <td><div>${p.category}</div><div class="subline">${p.chains_count} chains · ${p.listed_at ?? 'n/a'}</div></td>
+            <td class="num">${fmtUsd(p.tvl_usd)}</td>
+            <td class="num"><strong>${fmtUsd(p.mcap_usd)}</strong><div class="range-bar">Actual Mcap</div></td>
+            <td class="num">100%<div class="subline">live token</div></td>
+            <td class="num">${(p.mcap_usd / p.tvl_usd).toFixed(2)}×<div class="subline">Mcap/TVL</div></td>
+          </tr>`,
+        )
+        .join('');
+      return;
+    }
+
     const filtered = getFilteredRows();
     const farmCount = filtered.filter((x) => x.scaled.verdict === 'FARM').length;
     document.getElementById('resultsBadge').textContent = `${filtered.length} rows · ${farmCount} FARM verdicts`;
@@ -221,7 +292,6 @@
       state.selectedSlug = filtered[0] ? filtered[0].row.slug : null;
     }
 
-    const tbody = document.getElementById('boardBody');
     const visible = filtered.slice(0, 14);
     tbody.innerHTML = visible
       .map(({ row, scaled }) => {

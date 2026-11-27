@@ -424,16 +424,23 @@ body {
 
 .decomp-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10.5px;
 }
 
 .decomp-cell {
   background: var(--surface-alt);
-  padding: 5px 7px;
+  padding: 4px 6px;
   border-radius: 4px;
+}
+
+.scatter-box {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 7px;
 }
 
 .peer-list {
