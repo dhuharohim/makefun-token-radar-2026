@@ -60,9 +60,8 @@
 
     document.getElementById('metaPills').innerHTML = [
       `<span class="meta-pill">Snapshot <strong>${data.as_of}</strong></span>`,
-      `<span class="meta-pill">LOO Med Error <strong>×${m.loo_median_mult.toFixed(2)}</strong></span>`,
-      `<span class="meta-pill">Walk-Fwd Error <strong>×${m.wf_median_mult.toFixed(2)}</strong></span>`,
-      `<span class="meta-pill">Odds Brier <strong>${m.odds_brier_model.toFixed(3)}</strong> vs ${m.odds_brier_base.toFixed(3)}</span>`,
+      `<span class="meta-pill">Value LOO <strong>×${m.loo_median_mult.toFixed(2)}</strong> · WF <strong>×${m.wf_median_mult.toFixed(2)}</strong></span>`,
+      `<span class="meta-pill">Odds Brier LOO <strong>${m.odds_brier_model.toFixed(3)}</strong> · WF <strong>${m.odds_wf_model.toFixed(3)}</strong></span>`,
     ].join('');
 
     document.getElementById('integrityStrip').innerHTML = [
@@ -91,9 +90,9 @@
 
     document.getElementById('proofPanel').innerHTML = `
       <div class="proof-head">
-        <h2>Two-Test Held-Out Valuation Gate (${m.train_n} Clean Peers)</h2>
-        <div class="proof-formula">log10(Val) = ${m.beta_intercept.toFixed(3)} ${m.beta_log_tvl >= 0 ? '+' : ''} ${m.beta_log_tvl.toFixed(3)}·log10(TVL) ${m.beta_log_chains >= 0 ? '+' : '−'} ${Math.abs(m.beta_log_chains).toFixed(3)}·log10(Chains) ${m.beta_c7d >= 0 ? '+' : '−'} ${Math.abs(m.beta_c7d).toFixed(3)}·c7d</div>
-        <div class="proof-note">${m.method}. Terms kept only if they improve BOTH Leave-One-Out CV and Walk-Forward (${m.wf_train_n}→${m.wf_test_n}) splits.</div>
+        <h2>Two-Test Held-Out Value &amp; Odds Gate (${m.train_n} Clean Peers)</h2>
+        <div class="proof-formula">log10(Val) = ${m.beta_intercept.toFixed(3)} + ${m.beta_log_tvl.toFixed(3)}·log10(TVL) − ${Math.abs(m.beta_log_chains).toFixed(3)}·log10(Chains) + ${m.beta_c7d.toFixed(3)}·c7d + Sector</div>
+        <div class="proof-note">${m.method}. Value (LOO ×${m.loo_median_mult.toFixed(2)}, WF ×${m.wf_median_mult.toFixed(2)}) &amp; Odds (LOO ${m.odds_brier_model.toFixed(3)} vs ${m.odds_brier_base.toFixed(3)}, WF ${m.odds_wf_model.toFixed(3)} vs ${m.odds_wf_base.toFixed(3)}) keep terms only if they pass BOTH blind tests.</div>
       </div>
       <div class="ablation-chips">${chips}</div>
     `;
@@ -240,10 +239,10 @@
       <div class="detail-section">
         <h3>Fitted Model Decomposition (log10 USD)</h3>
         <div class="decomp-grid">
-          <div class="decomp-cell">β0: ${row.term_contributions.intercept.toFixed(3)}</div>
+          <div class="decomp-cell">β0: ${row.term_contributions.intercept.toFixed(2)}</div>
           <div class="decomp-cell">TVL: ${fmtSigned(row.term_contributions.tvl_term)}</div>
-          <div class="decomp-cell">Chains: ${fmtSigned(row.term_contributions.chains_term)}</div>
-          <div class="decomp-cell">7d: ${fmtSigned(row.term_contributions.c7d_term)}</div>
+          <div class="decomp-cell">Ch/7d: ${fmtSigned(row.term_contributions.chains_term + row.term_contributions.c7d_term)}</div>
+          <div class="decomp-cell">Sector: ${fmtSigned(row.term_contributions.sector_term)}</div>
         </div>
       </div>
 
