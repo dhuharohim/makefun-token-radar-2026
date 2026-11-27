@@ -1,28 +1,104 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LaunchScope — Pre-Token Valuation &amp; Farm Radar</title>
-  <link rel="stylesheet" href="./app.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pre-Token Launch Radar — Held-Out Valuation &amp; Costed Farm Desk</title>
+  <link rel="stylesheet" href="app.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="wrap topbar-inner">
+  <div class="shell">
+    <header class="topbar">
       <div class="brand">
-        <span class="mark">LS</span>
-        <div>
-          <strong>LaunchScope</strong>
-          <small>Comps-Calibrated Pre-Token Launch Radar &amp; Farm Playbook</small>
-        </div>
+        <span class="kicker">PRE-TOKEN LAUNCH RADAR · DEFILLAMA SNAPSHOT</span>
+        <h1>Held-Out Valuation &amp; Costed Farm Desk</h1>
       </div>
-      <div id="asof-badge" class="pill">Snapshot Loading…</div>
-    </div>
-  </header>
+      <div class="meta-pills" id="metaPills"></div>
+    </header>
 
-  <main id="app" class="wrap"></main>
+    <section class="integrity-strip" id="integrityStrip" aria-label="758-protocol snapshot accounting"></section>
+
+    <section class="proof-panel" id="proofPanel" aria-label="Held-out model validation"></section>
+
+    <section class="controls" aria-label="Board filters and capital simulator">
+      <div class="control-group">
+        <label for="searchInput">Search</label>
+        <input id="searchInput" type="search" placeholder="Protocol, category, chain..." />
+      </div>
+      <div class="control-group">
+        <label for="tierFilter">Universe</label>
+        <select id="tierFilter">
+          <option value="all">All 198 Pre-Token</option>
+          <option value="Watchlist">Watchlist Only (40)</option>
+          <option value="Early ($5M-$50M)">Early $5M–$50M (138)</option>
+          <option value="Above Floor (Sub)">Above Floor Non-WL (20)</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label for="verdictFilter">Farm Verdict</label>
+        <select id="verdictFilter">
+          <option value="all">All Verdicts</option>
+          <option value="FARM">FARM (≥$8/hr)</option>
+          <option value="SELECTIVE">SELECTIVE ($2–$8/hr)</option>
+          <option value="MONITOR">MONITOR ($0–$2/hr)</option>
+          <option value="PASS">PASS (&lt;$0/hr)</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label for="categoryFilter">Category</label>
+        <select id="categoryFilter">
+          <option value="all">All Categories</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <label for="sortBy">Sort By</label>
+        <select id="sortBy">
+          <option value="rank">Implied Value (Rank)</option>
+          <option value="net_hr">Net Farm $/Hour</option>
+          <option value="tvl">TVL (High → Low)</option>
+          <option value="odds">Token Odds</option>
+          <option value="c7d">7d TVL Change</option>
+        </select>
+      </div>
+      <div class="control-group cap-group">
+        <label for="capitalSelect">Farm Capital</label>
+        <select id="capitalSelect">
+          <option value="1000" selected>$1,000</option>
+          <option value="5000">$5,000</option>
+          <option value="25000">$25,000</option>
+        </select>
+      </div>
+      <div class="results-badge" id="resultsBadge"></div>
+    </section>
+
+    <main class="workspace">
+      <div class="table-wrap">
+        <table class="board-table">
+          <thead>
+            <tr>
+              <th class="num">#</th>
+              <th>Protocol &amp; Tier</th>
+              <th>Category &amp; Chains</th>
+              <th class="num">TVL (7d)</th>
+              <th class="num">Implied Value &amp; P25–P75 Range</th>
+              <th class="num">Token Odds</th>
+              <th class="num">Net $/hr &amp; Verdict</th>
+            </tr>
+          </thead>
+          <tbody id="boardBody"></tbody>
+        </table>
+      </div>
+
+      <aside class="detail-pane" id="detailPane" aria-label="Protocol detail dossier"></aside>
+    </main>
+
+    <footer class="foot">
+      <span>DefiLlama record is not proof of no token; implied values are held-out peer estimates with empirical P25–P75 intervals.</span>
+      <span id="footSource"></span>
+    </footer>
+  </div>
 
   <script src="../data.js"></script>
-  <script src="./app.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

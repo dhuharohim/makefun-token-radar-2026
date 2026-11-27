@@ -1,170 +1,303 @@
-// LaunchScope static dashboard: ranked pre-token board, filters, detail valuation view, and live-token comps.
-
 (function () {
   const data = window.RADAR_DATA;
-  const root = document.getElementById('app');
-  const asof = document.getElementById('asof-badge');
-  if (!data) {
-    root.innerHTML = '<div class="card" style="margin-top:20px;">No snapshot data loaded.</div>';
-    return;
-  }
-  asof.textContent = `Snapshot ${data.as_of} · ${data.rows.length} Pre-Token Protocols`;
+  if (!data || !Array.isArray(data.rows)) return;
 
-  const state = { q: '', cat: 'all', chain: 'all', tier: 'all', sort: 'implied' };
+  const state = {
+    search: '',
+    tier: 'all',
+    verdict: 'all',
+    category: 'all',
+    sortBy: 'rank',
+    capital: 1000,
+    selectedSlug: data.rows[0] ? data.rows[0].slug : null,
+  };
+
+  // Support URL query params for deterministic screenshot states
+  const qs = new URLSearchParams(window.location.search);
+  if (qs.get('tier')) state.tier = qs.get('tier');
+  if (qs.get('verdict')) state.verdict = qs.get('verdict');
+  if (qs.get('category')) state.category = qs.get('category');
+  if (qs.get('sort')) state.sortBy = qs.get('sort');
+  if (qs.get('capital')) state.capital = Number(qs.get('capital')) || 1000;
+  if (qs.get('select')) state.selectedSlug = qs.get('select');
 
   function fmtUsd(n) {
-    if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
-    if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
-    if (n >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
-    return `$${n}`;
+    if (n == null || !Number.isFinite(n)) return '—';
+    const abs = Math.abs(n);
+    const sign = n < 0 ? '-' : '';
+    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
+    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(1)}K`;
+    return `${sign}$${abs.toFixed(2)}`;
   }
 
-  function esc(s) {
-    return String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  function fmtPct(v) {
+    if (v == null || !Number.isFinite(v)) return 'n/a';
+    const sign = v > 0 ? '+' : '';
+    return `${sign}${v.toFixed(1)}%`;
   }
 
-  function filteredRows() {
-    const q = state.q.trim().toLowerCase();
-    const list = data.rows.filter((r) => {
-      if (state.tier === 'watchlist' && !r.watchlist) return false;
-      if (state.tier === 'early' && r.watchlist) return false;
-      if (state.cat !== 'all' && r.category !== state.cat) return false;
-      if (state.chain !== 'all' && !r.chains.includes(state.chain)) return false;
-      if (q && !`${r.name} ${r.slug} ${r.category} ${r.chains.join(' ')}`.toLowerCase().includes(q)) return false;
-      return true;
+  function scaleFarmForCapital(row, capitalUsd) {
+    const f = row.farm;
+    const share = capitalUsd / Math.max(row.tvl_usd, 5_000_000);
+    const grossEv = row.implied_value_usd * f.airdrop_pool_pct * share * row.token_odds;
+    const grossLow = row.value_low_usd * f.airdrop_pool_pct * share * row.token_odds;
+    const grossHigh = row.value_high_usd * f.airdrop_pool_pct * share * row.token_odds;
+    const netEv = grossEv - f.gas_cost_usd;
+    const netHr = netEv / f.active_hours;
+    const netHrLow = (grossLow - f.gas_cost_usd) / f.active_hours;
+    const netHrHigh = (grossHigh - f.gas_cost_usd) / f.active_hours;
+    let verdict = 'PASS';
+    if (netHr >= 8) verdict = 'FARM';
+    else if (netHr >= 2) verdict = 'SELECTIVE';
+    else if (netHr >= 0) verdict = 'MONITOR';
+    return { grossEv, netEv, netHr, netHrLow, netHrHigh, verdict };
+  }
+
+  function renderHeaderAndIntegrity() {
+    const m = data.model;
+    const i = data.integrity;
+
+    document.getElementById('metaPills').innerHTML = [
+      `<span class="meta-pill">Snapshot <strong>${data.as_of}</strong></span>`,
+      `<span class="meta-pill">LOO Med Error <strong>×${m.loo_median_mult.toFixed(2)}</strong></span>`,
+      `<span class="meta-pill">Walk-Fwd Error <strong>×${m.wf_median_mult.toFixed(2)}</strong></span>`,
+      `<span class="meta-pill">Odds Brier <strong>${m.odds_brier_model.toFixed(3)}</strong> vs ${m.odds_brier_base.toFixed(3)}</span>`,
+    ].join('');
+
+    document.getElementById('integrityStrip').innerHTML = [
+      { cls: 'highlight', lbl: 'Total Snapshot', val: i.total_protocols, sub: '100% accounted for' },
+      { cls: '', lbl: 'Pre-Token Board', val: i.board_total, sub: `${i.board_watchlist} WL + ${i.board_early} Early + ${i.board_above_floor} Sub` },
+      { cls: '', lbl: 'Watchlist Floor', val: `${i.board_watchlist}/40`, sub: `TVL ≥ ${fmtUsd(data.floor_usd)}` },
+      { cls: '', lbl: 'Token Recorded', val: i.token_priced + i.token_unpriced, sub: `${i.token_priced} priced · ${i.token_unpriced} unpriced` },
+      { cls: '', lbl: 'Excluded Deriv.', val: i.excluded_derivatives, sub: 'Bridges, LST, CEX, V2+' },
+      { cls: '', lbl: 'Field Gaps', val: `${i.missing_listed_at}/${i.missing_change_7d}`, sub: 'missing listed_at / 7d' },
+    ]
+      .map(
+        (c) =>
+          `<div class="int-card ${c.cls}"><div class="int-label">${c.lbl}</div><div class="int-val">${c.val}</div><div class="int-sub">${c.sub}</div></div>`,
+      )
+      .join('');
+
+    const chips = m.ablation
+      .map(
+        (a) =>
+          `<div class="ab-chip ${a.kept ? 'kept' : 'dropped'}">
+            <div class="ab-top"><span>${a.term}</span><span class="ab-tag">${a.kept ? 'KEPT' : 'DROPPED'}</span></div>
+            <div class="ab-metrics">LOO ×${a.loo_mult.toFixed(2)} · WF ×${a.wf_mult.toFixed(2)}</div>
+          </div>`,
+      )
+      .join('');
+
+    document.getElementById('proofPanel').innerHTML = `
+      <div class="proof-head">
+        <h2>Two-Test Held-Out Valuation Gate (${m.train_n} Clean Peers)</h2>
+        <div class="proof-formula">log10(Val) = ${m.beta_intercept.toFixed(3)} + ${m.beta_log_tvl.toFixed(3)}·log10(TVL) + ${m.beta_log_chains.toFixed(3)}·log10(Chains)</div>
+        <div class="proof-note">${m.method}. Terms kept only if they improve BOTH Leave-One-Out CV and Walk-Forward (${m.wf_train_n}→${m.wf_test_n}) splits.</div>
+      </div>
+      <div class="ablation-chips">${chips}</div>
+    `;
+
+    document.getElementById('footSource').textContent = `Source: ${data.source}`;
+  }
+
+  function populateCategories() {
+    const sel = document.getElementById('categoryFilter');
+    const cats = Array.from(new Set(data.rows.map((r) => r.category))).sort();
+    for (const c of cats) {
+      const opt = document.createElement('option');
+      opt.value = c;
+      opt.textContent = c;
+      sel.appendChild(opt);
+    }
+    document.getElementById('tierFilter').value = state.tier;
+    document.getElementById('verdictFilter').value = state.verdict;
+    sel.value = state.category;
+    document.getElementById('sortBy').value = state.sortBy;
+    document.getElementById('capitalSelect').value = String(state.capital);
+  }
+
+  function getFilteredRows() {
+    const q = state.search.trim().toLowerCase();
+    const list = data.rows
+      .map((r) => ({ row: r, scaled: scaleFarmForCapital(r, state.capital) }))
+      .filter(({ row, scaled }) => {
+        if (state.tier !== 'all' && row.tier !== state.tier) return false;
+        if (state.verdict !== 'all' && scaled.verdict !== state.verdict) return false;
+        if (state.category !== 'all' && row.category !== state.category) return false;
+        if (q) {
+          const hay = `${row.name} ${row.slug} ${row.category} ${row.chains.join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+    list.sort((a, b) => {
+      if (state.sortBy === 'net_hr') return b.scaled.netHr - a.scaled.netHr;
+      if (state.sortBy === 'tvl') return b.row.tvl_usd - a.row.tvl_usd;
+      if (state.sortBy === 'odds') return b.row.token_odds - a.row.token_odds;
+      if (state.sortBy === 'c7d') return (b.row.change_7d ?? -999) - (a.row.change_7d ?? -999);
+      return a.row.rank - b.row.rank;
     });
-    if (state.sort === 'tvl') list.sort((a, b) => b.tvl_usd - a.tvl_usd);
-    else if (state.sort === 'growth') list.sort((a, b) => (b.change_7d ?? -999) - (a.change_7d ?? -999));
-    else list.sort((a, b) => a.rank - b.rank);
     return list;
   }
 
+  function fmtSigned(v) {
+    return `${v >= 0 ? '+' : ''}${v.toFixed(3)}`;
+  }
+
+  function renderDetail(row) {
+    const pane = document.getElementById('detailPane');
+    if (!row) {
+      pane.innerHTML = '<div class="subline">No protocol matches the active filters.</div>';
+      return;
+    }
+    const sc = scaleFarmForCapital(row, state.capital);
+    const tierCls = row.tier === 'Watchlist' ? 'tier-wl' : row.tier === 'Early ($5M-$50M)' ? 'tier-early' : 'tier-sub';
+    const peersHtml = row.peers
+      .map(
+        (p) =>
+          `<div class="peer-row"><span>${p.name} (${p.category})</span><span>TVL ${fmtUsd(p.tvl_usd)} → Mcap ${fmtUsd(p.mcap_usd)} (${p.mcap_tvl_ratio}×)</span></div>`,
+      )
+      .join('');
+    const stepsHtml = row.farm_steps
+      .map((s, idx) => `<li><span class="step-num">0${idx + 1}</span><span>${s}</span></li>`)
+      .join('');
+
+    pane.innerHTML = `
+      <div class="detail-header">
+        <div>
+          <h2>#${row.rank} ${row.name}</h2>
+          <div class="subline">${row.category} · ${row.chains.slice(0, 4).join(', ')}${row.chains.length > 4 ? ` +${row.chains.length - 4}` : ''} · Listed ${row.listed_at ?? 'n/a'}</div>
+        </div>
+        <span class="tier-tag ${tierCls}">${row.tier}</span>
+      </div>
+
+      <div class="detail-kpis">
+        <div class="kpi-box">
+          <div class="lbl">Implied Value (P25–P75)</div>
+          <div class="val">${fmtUsd(row.implied_value_usd)}</div>
+          <div class="subline">${fmtUsd(row.value_low_usd)} – ${fmtUsd(row.value_high_usd)}</div>
+        </div>
+        <div class="kpi-box">
+          <div class="lbl">Peer Token Odds</div>
+          <div class="val">${Math.round(row.token_odds * 100)}%</div>
+          <div class="subline">${row.odds_cohort}</div>
+        </div>
+        <div class="kpi-box">
+          <div class="lbl">Net Farm (${fmtUsd(state.capital)})</div>
+          <div class="val">${fmtUsd(sc.netHr)}/hr</div>
+          <span class="verdict-pill v-${sc.verdict}">${sc.verdict} · ${row.farm.active_hours}h · $${row.farm.gas_cost_usd} gas</span>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <h3>Fitted Model Decomposition (log10 USD)</h3>
+        <div class="decomp-grid">
+          <div class="decomp-cell">Base β0: ${row.term_contributions.intercept.toFixed(3)}</div>
+          <div class="decomp-cell">TVL term: ${fmtSigned(row.term_contributions.tvl_term)}</div>
+          <div class="decomp-cell">Chains: ${fmtSigned(row.term_contributions.chains_term)}</div>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <h3>Nearest Priced DeFi Peers in Snapshot</h3>
+        <div class="peer-list">${peersHtml}</div>
+      </div>
+
+      <div class="detail-section">
+        <h3>Costed 90-Day Farm Plan (Ref $${row.farm.ref_capital_usd.toLocaleString('en-US')}, ${row.farm.primary_chain})</h3>
+        <ul class="steps-list">${stepsHtml}</ul>
+      </div>
+    `;
+  }
+
   function renderBoard() {
-    const rows = filteredRows();
-    const cats = [...new Set(data.rows.map((r) => r.category))].sort();
-    const chains = [...new Set(data.rows.flatMap((r) => r.chains))].sort();
-    const totalImplied = rows.reduce((s, r) => s + r.implied_value_usd, 0);
-    const totalTvl = rows.reduce((s, r) => s + r.tvl_usd, 0);
+    const filtered = getFilteredRows();
+    const farmCount = filtered.filter((x) => x.scaled.verdict === 'FARM').length;
+    document.getElementById('resultsBadge').textContent = `${filtered.length} rows · ${farmCount} FARM verdicts`;
 
-    const kpis = `
-      <section class="kpis">
-        <div class="card"><div class="kpi-label">Pre-Token Radar</div><div class="kpi-val">${rows.length} <span class="kpi-sub">of ${data.rows.length}</span></div><div class="kpi-sub">${data.watchlist_count} Watchlist ($50M+ TVL) covered</div></div>
-        <div class="card"><div class="kpi-label">Combined Implied FDV</div><div class="kpi-val" style="color:var(--accent)">${fmtUsd(totalImplied)}</div><div class="kpi-sub">Comps-calibrated (median ${data.global_median_multiple}x TVL)</div></div>
-        <div class="card"><div class="kpi-label">Tracked Pre-Token TVL</div><div class="kpi-val">${fmtUsd(totalTvl)}</div><div class="kpi-sub">Live-token protocols kept separate</div></div>
-        <div class="card"><div class="kpi-label">Top Opportunity</div><div class="kpi-val">${rows[0] ? esc(rows[0].name) : '—'}</div><div class="kpi-sub">${rows[0] ? fmtUsd(rows[0].implied_value_usd) + ' implied' : ''}</div></div>
-      </section>`;
+    if (!filtered.some((x) => x.row.slug === state.selectedSlug)) {
+      state.selectedSlug = filtered[0] ? filtered[0].row.slug : null;
+    }
 
-    const controls = `
-      <section class="controls">
-        <input id="f-q" type="search" value="${esc(state.q)}" placeholder="Search protocol, category, chain…">
-        <select id="f-tier">
-          <option value="all"${state.tier === 'all' ? ' selected' : ''}>All Tiers (${data.rows.length})</option>
-          <option value="watchlist"${state.tier === 'watchlist' ? ' selected' : ''}>Watchlist Only (${data.watchlist_count})</option>
-          <option value="early"${state.tier === 'early' ? ' selected' : ''}>Early Radar (&lt;$50M TVL)</option>
-        </select>
-        <select id="f-cat">
-          <option value="all">All Categories</option>
-          ${cats.map((c) => `<option value="${esc(c)}"${state.cat === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}
-        </select>
-        <select id="f-chain">
-          <option value="all">All Chains</option>
-          ${chains.slice(0, 40).map((c) => `<option value="${esc(c)}"${state.chain === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}
-        </select>
-        <select id="f-sort">
-          <option value="implied"${state.sort === 'implied' ? ' selected' : ''}>Sort: Implied Value</option>
-          <option value="tvl"${state.sort === 'tvl' ? ' selected' : ''}>Sort: TVL</option>
-          <option value="growth"${state.sort === 'growth' ? ' selected' : ''}>Sort: 7d Growth</option>
-        </select>
-      </section>`;
+    const tbody = document.getElementById('boardBody');
+    const visible = filtered.slice(0, 14);
+    tbody.innerHTML = visible
+      .map(({ row, scaled }) => {
+        const sel = row.slug === state.selectedSlug ? 'selected' : '';
+        const tierCls = row.tier === 'Watchlist' ? 'tier-wl' : row.tier === 'Early ($5M-$50M)' ? 'tier-early' : 'tier-sub';
+        const c7Cls = row.change_7d == null ? '' : row.change_7d >= 0 ? 'pos' : 'neg';
+        return `<tr class="${sel}" data-slug="${row.slug}">
+          <td class="num">${row.rank}</td>
+          <td>
+            <div class="proto-name">${row.name}<span class="tier-tag ${tierCls}">${row.tier === 'Watchlist' ? 'WL' : row.tier === 'Early ($5M-$50M)' ? 'Early' : 'Sub'}</span></div>
+            <div class="subline">${row.slug}</div>
+          </td>
+          <td>
+            <div>${row.category}</div>
+            <div class="subline">${row.chains.slice(0, 2).join(', ')}${row.chains.length > 2 ? ` +${row.chains.length - 2}` : ''}</div>
+          </td>
+          <td class="num">
+            <div>${fmtUsd(row.tvl_usd)}</div>
+            <div class="subline ${c7Cls}">${fmtPct(row.change_7d)}</div>
+          </td>
+          <td class="num">
+            <div><strong>${fmtUsd(row.implied_value_usd)}</strong></div>
+            <div class="range-bar">${fmtUsd(row.value_low_usd)} – ${fmtUsd(row.value_high_usd)}</div>
+          </td>
+          <td class="num">
+            <div>${Math.round(row.token_odds * 100)}%</div>
+            <div class="subline">n=${row.odds_sample_n}</div>
+          </td>
+          <td class="num">
+            <div>${fmtUsd(scaled.netHr)}/hr</div>
+            <span class="verdict-pill v-${scaled.verdict}">${scaled.verdict}</span>
+          </td>
+        </tr>`;
+      })
+      .join('');
 
-    const tableRows = rows.slice(0, 35).map((r) => `
-      <tr class="row-click" data-slug="${esc(r.slug)}">
-        <td><strong>#${r.rank}</strong></td>
-        <td><strong>${esc(r.name)}</strong> <span class="badge ${r.watchlist ? 'b-wl' : 'b-early'}">${r.watchlist ? 'Watchlist' : 'Early'}</span></td>
-        <td>${esc(r.category)}</td>
-        <td>${esc(r.chains.slice(0, 2).join(', '))}${r.chains.length > 2 ? ` +${r.chains.length - 2}` : ''}</td>
-        <td>${fmtUsd(r.tvl_usd)}</td>
-        <td class="${(r.change_7d ?? 0) >= 0 ? 'pos' : 'neg'}">${r.change_7d === null ? '—' : `${r.change_7d > 0 ? '+' : ''}${r.change_7d.toFixed(1)}%`}</td>
-        <td><strong>${fmtUsd(r.implied_value_usd)}</strong></td>
-        <td style="color:var(--muted)">${r.category_multiple}x · ${r.age_days}d</td>
-      </tr>`).join('');
+    tbody.querySelectorAll('tr').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        state.selectedSlug = tr.getAttribute('data-slug');
+        renderBoard();
+      });
+    });
 
-    root.innerHTML = `${kpis}${controls}
-      <div class="card" style="padding:0;overflow:hidden;margin-bottom:24px;">
-        <table>
-          <thead><tr><th>Rank</th><th>Protocol</th><th>Category</th><th>Chains</th><th>TVL</th><th>7d Δ</th><th>Implied Value</th><th>Model</th></tr></thead>
-          <tbody>${tableRows}</tbody>
-        </table>
-      </div>`;
+    const active = filtered.find((x) => x.row.slug === state.selectedSlug);
+    renderDetail(active ? active.row : null);
+  }
 
-    document.getElementById('f-q').addEventListener('input', (e) => { state.q = e.target.value; renderBoard(); });
-    document.getElementById('f-tier').addEventListener('change', (e) => { state.tier = e.target.value; renderBoard(); });
-    document.getElementById('f-cat').addEventListener('change', (e) => { state.cat = e.target.value; renderBoard(); });
-    document.getElementById('f-chain').addEventListener('change', (e) => { state.chain = e.target.value; renderBoard(); });
-    document.getElementById('f-sort').addEventListener('change', (e) => { state.sort = e.target.value; renderBoard(); });
-    root.querySelectorAll('[data-slug]').forEach((tr) => {
-      tr.addEventListener('click', () => { window.location.hash = `#/protocol/${tr.getAttribute('data-slug')}`; });
+  function wireControls() {
+    document.getElementById('searchInput').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      renderBoard();
+    });
+    document.getElementById('tierFilter').addEventListener('change', (e) => {
+      state.tier = e.target.value;
+      renderBoard();
+    });
+    document.getElementById('verdictFilter').addEventListener('change', (e) => {
+      state.verdict = e.target.value;
+      renderBoard();
+    });
+    document.getElementById('categoryFilter').addEventListener('change', (e) => {
+      state.category = e.target.value;
+      renderBoard();
+    });
+    document.getElementById('sortBy').addEventListener('change', (e) => {
+      state.sortBy = e.target.value;
+      renderBoard();
+    });
+    document.getElementById('capitalSelect').addEventListener('change', (e) => {
+      state.capital = Number(e.target.value) || 1000;
+      renderBoard();
     });
   }
 
-  function renderDetail(slug) {
-    const r = data.rows.find((x) => x.slug === slug) || data.rows[0];
-    const comps = data.live_comps.slice(0, 6).map((c) => `
-      <tr><td>${esc(c.name)}</td><td>${esc(c.category)}</td><td>${fmtUsd(c.tvl_usd)}</td><td>${fmtUsd(c.mcap_usd)}</td><td>${c.ratio}x</td></tr>`).join('');
-
-    root.innerHTML = `
-      <a class="back-btn" href="#/">&larr; Back to Pre-Token Radar</a>
-      <section class="detail-grid">
-        <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="badge ${r.watchlist ? 'b-wl' : 'b-early'}">Rank #${r.rank} · ${r.watchlist ? 'Watchlist ($50M+ TVL)' : 'Early Radar'}</span>
-            <span style="font-size:12px;color:var(--muted)">Records no token on DefiLlama</span>
-          </div>
-          <h1 style="margin:10px 0 6px;font-size:30px;">${esc(r.name)}</h1>
-          <div style="color:var(--muted);font-size:14px;margin-bottom:14px;">${esc(r.category)} · Chains: ${esc(r.chains.join(', '))}</div>
-
-          <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin:0 0 14px;">
-            <div class="card" style="background:var(--panel-alt)"><div class="kpi-label">Implied Launch Value</div><div class="kpi-val" style="color:var(--accent)">${fmtUsd(r.implied_value_usd)}</div></div>
-            <div class="card" style="background:var(--panel-alt)"><div class="kpi-label">Current TVL</div><div class="kpi-val">${fmtUsd(r.tvl_usd)}</div></div>
-            <div class="card" style="background:var(--panel-alt)"><div class="kpi-label">7d TVL Change</div><div class="kpi-val ${(r.change_7d ?? 0) >= 0 ? 'pos' : 'neg'}">${r.change_7d === null ? '—' : `${r.change_7d > 0 ? '+' : ''}${r.change_7d.toFixed(1)}%`}</div></div>
-          </div>
-
-          <div class="formula-box">
-            <strong>Comps-Calibrated Valuation Breakdown:</strong><br>
-            TVL (${fmtUsd(r.tvl_usd)}) × Category Multiple (${r.category_multiple}x) × Momentum (${r.momentum_mult}x) × Maturity (${r.maturity_mult}x, ${r.age_days}d) × Multi-Chain (${r.chain_mult}x) = <strong>${fmtUsd(r.implied_value_usd)}</strong>
-          </div>
-
-          <h2 style="margin:18px 0 6px;font-size:16px;">Actionable Farm Plan (Cost &amp; Time Horizon)</h2>
-          <ol class="step-list">${r.farm_steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
-        </div>
-
-        <aside class="card">
-          <h2 style="margin:0 0 10px;font-size:16px;">Live-Token Market Comparables</h2>
-          <p style="font-size:12px;color:var(--muted);margin:0 0 12px;">Kept strictly separate from the pre-token radar; used to calibrate empirical MCap / TVL multiples.</p>
-          <table>
-            <thead><tr><th>Protocol</th><th>Cat</th><th>TVL</th><th>MCap</th><th>Ratio</th></tr></thead>
-            <tbody>${comps}</tbody>
-          </table>
-        </aside>
-      </section>`;
-  }
-
-  function route() {
-    const hash = window.location.hash || '#/';
-    if (hash.startsWith('#/protocol/')) {
-      renderDetail(decodeURIComponent(hash.slice(11)));
-      return;
-    }
-    const qIdx = hash.indexOf('?');
-    if (qIdx !== -1) {
-      const p = new URLSearchParams(hash.slice(qIdx + 1));
-      state.tier = p.get('tier') || 'all';
-      state.cat = p.get('cat') || 'all';
-      state.sort = p.get('sort') || 'implied';
-    }
-    renderBoard();
-  }
-
-  window.addEventListener('hashchange', route);
-  route();
+  renderHeaderAndIntegrity();
+  populateCategories();
+  wireControls();
+  renderBoard();
 })();
